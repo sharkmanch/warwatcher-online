@@ -161,46 +161,51 @@ export default function App() {
   }, []);
 
   // ── Initial connection: try real backend, fall back to demo mode ─────────────
+  // Then keep retrying — Render backend may wake up after cold start (~30s)
   useEffect(() => {
     let cancelled = false;
 
-    const init = async () => {
+    const tryConnect = async () => {
+      api.resetBackendCheck();
       const hasBackend = await api.checkBackend();
-
       if (cancelled) return;
 
-      if (hasBackend) {
-        setBackendStatus('online');
-      } else {
-        setBackendStatus('demo');
-      }
+      const newStatus = hasBackend ? 'online' : 'demo';
+      setBackendStatus(prev => {
+        // If we just went from demo → online, reload real data
+        if (prev === 'demo' && newStatus === 'online') {
+          loadQuotes();
+          loadNews();
+        }
+        return newStatus;
+      });
+      return hasBackend;
+    };
 
-      // Load data (api.ts handles demo fallback internally)
+    // Initial load
+    const init = async () => {
+      await tryConnect();
+      // Load data right away (api.ts handles demo fallback)
       const [quotesOk, newsOk] = await Promise.all([loadQuotes(), loadNews()]);
       if (quotesOk || newsOk) setLastUpdated(Date.now());
     };
-
     init();
 
-    return () => { cancelled = true; };
-  }, [loadQuotes, loadNews]);
-
-  // ── If real backend is online, keep polling for health + auto-refresh ────────
-  useEffect(() => {
-    if (backendStatus !== 'online') return;
-
+    // Keep polling: 15s when in demo (backend may wake up), 30s when online
     const poll = async () => {
-      try {
-        const res = await fetch('/api/health');
-        if (!res.ok) setBackendStatus('demo');
-      } catch {
-        setBackendStatus('demo');
+      if (cancelled) return;
+      await tryConnect();
+      if (!cancelled) {
+        retryTimerRef.current = setTimeout(poll, 15_000);
       }
     };
+    retryTimerRef.current = setTimeout(poll, 10_000);
 
-    const id = setInterval(poll, 10_000);
-    return () => clearInterval(id);
-  }, [backendStatus]);
+    return () => {
+      cancelled = true;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [loadQuotes, loadNews]);
 
   // ── Refresh quotes (lightweight) ────────────────────────────────────────────
   const refreshQuotes = useCallback(async (silent = false) => {
@@ -387,7 +392,7 @@ function StatusBadge({ status }: { status: 'connecting' | 'online' | 'offline' |
     connecting: { label: '● Connecting...', color: '#f59e0b', bg: '#1a1200', border: '#3a2800' },
     online:     { label: '● Live',          color: '#22c55e', bg: '#0a2615', border: '#1a4a2a' },
     offline:    { label: '● Offline',       color: '#ef4444', bg: '#1a0808', border: '#450a0a' },
-    demo:       { label: '● Demo Mode',     color: '#60a5fa', bg: '#0a1628', border: '#1a3050' },
+    demo:       { label: '● Demo — waking backend...', color: '#f59e0b', bg: '#1a1200', border: '#3a2800' },
   };
   const c = cfg[status];
   return (

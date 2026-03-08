@@ -1,36 +1,47 @@
 import type { Quote, ChartData, NewsItem, SymbolMeta, TimeRange, NewsFilter } from './types';
 import { DEMO_QUOTES, DEMO_NEWS, getDemoChart, jitterQuotes } from './demoData';
 
-// ── Detect if a real backend is available ──────────────────────────────────────
-// In production (Vercel), there's no backend — always use demo mode.
-// In dev with backend running, use real API.
+// ── Backend URL ────────────────────────────────────────────────────────────────
+// In production: VITE_API_URL = "https://warwatcher-backend.onrender.com"
+// In local dev:  falls back to "/api" (Vite proxy → localhost:3001)
+const API_BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
 
+// ── Backend availability tracking ──────────────────────────────────────────────
 let _backendAvailable: boolean | null = null;
+let _lastCheck = 0;
+const CHECK_COOLDOWN = 5_000; // Don't re-check more than once every 5s
 
 async function checkBackend(): Promise<boolean> {
-  if (_backendAvailable !== null) return _backendAvailable;
+  const now = Date.now();
+  if (_backendAvailable !== null && now - _lastCheck < CHECK_COOLDOWN) return _backendAvailable;
+
   try {
-    const res = await fetch('/api/health', { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(8000) });
     _backendAvailable = res.ok;
   } catch {
     _backendAvailable = false;
   }
+  _lastCheck = now;
   return _backendAvailable;
 }
 
-// Allow re-checking (e.g. on UPDATE press)
-function resetBackendCheck() { _backendAvailable = null; }
+function resetBackendCheck() {
+  _backendAvailable = null;
+  _lastCheck = 0;
+}
 
-// ── Real API calls ─────────────────────────────────────────────────────────────
+// ── HTTP helpers ───────────────────────────────────────────────────────────────
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`/api${path}`);
+  const res = await fetch(`${API_BASE}${path}`);
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json();
 }
 
 async function post<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
@@ -39,7 +50,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
   return res.json();
 }
 
-// ── Exported API (auto-switches between real and demo) ─────────────────────────
+// ── Exported API (auto-switches between real backend and demo fallback) ────────
 
 export const api = {
   checkBackend,
@@ -49,7 +60,6 @@ export const api = {
     if (await checkBackend()) {
       return get<{ stocks: SymbolMeta[]; commodities: SymbolMeta[] }>('/symbols');
     }
-    // Not needed — symbols are hardcoded in App.tsx
     return { stocks: [], commodities: [] };
   },
 
@@ -92,10 +102,11 @@ export const api = {
     news: NewsItem[];
     timestamp: number;
   }> => {
+    // On UPDATE press, always re-check backend (it may have woken up)
+    resetBackendCheck();
     if (await checkBackend()) {
       return post('/news/update');
     }
-    // Demo mode: return jittered data
     const quotes = jitterQuotes(DEMO_QUOTES);
     return {
       success: true,
