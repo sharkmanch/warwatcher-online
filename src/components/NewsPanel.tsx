@@ -93,7 +93,7 @@ function NewsCard({ item }: NewsCardProps) {
 
 export function NewsPanel({ news, filter, onFilterChange, onUpdate, updating, lastUpdated, backendOnline, compact }: Props) {
   return (
-    <div style={{ ...styles.panel, ...(compact ? { flex: 1, minHeight: 0, width: '100%' } : {}) }}>
+    <div style={{ ...styles.panel, ...(compact ? { flex: 1, minHeight: 0, width: '100%', borderLeft: 'none' } : {}) }}>
       {/* Update button (hidden in compact mode — parent handles it) */}
       {!compact && (
         <div style={styles.updateSection}>

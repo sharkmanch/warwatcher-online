@@ -1,10 +1,11 @@
-import type { TankerFlowEntry, InsuranceEntry, AISEntry, RerouteEntry, RiskLevel } from '../types';
+import type { TankerFlowEntry, InsuranceEntry, AISEntry, RerouteEntry, AttackEntry, RiskLevel } from '../types';
 
 interface Props {
   tankerFlow: TankerFlowEntry[];
   insurance: InsuranceEntry[];
   aisDisappearance: AISEntry[];
   rerouting: RerouteEntry[];
+  attacks: AttackEntry[];
 }
 
 // ── Tiny inline SVG charts ─────────────────────────────────────────────────────
@@ -80,11 +81,19 @@ function TankerFlowPanel({ data }: { data: TankerFlowEntry[] }) {
   const today = data[data.length - 1];
   const yesterday = data[data.length - 2];
   const change = today && yesterday ? today.ships - yesterday.ships : 0;
+  const BASELINE = 40;
+
+  const last7 = data.slice(-7);
+  const last30 = data.slice(-30);
+  const avg7d = last7.length > 0 ? last7.reduce((s, d) => s + d.ships, 0) / last7.length : 0;
+  const avg30d = last30.length > 0 ? last30.reduce((s, d) => s + d.ships, 0) / last30.length : 0;
+  const deviationPct = BASELINE > 0 ? ((today?.ships ?? BASELINE) - BASELINE) / BASELINE * 100 : 0;
+  const devColor = deviationPct >= 0 ? '#22c55e' : '#ef4444';
 
   return (
     <div style={styles.panel}>
       <PanelHeader title="STRAIT TANKER FLOW" subtitle="Daily tankers crossing Hormuz · Since Feb 25" />
-      <MiniLineChart data={data.map(d => d.ships)} color="#60a5fa" />
+      <MiniLineChart data={data.map(d => d.ships)} color="#60a5fa" width={180} height={44} />
       <div style={styles.statsRow}>
         <div>
           <span style={styles.statLabel}>TODAY</span>
@@ -95,6 +104,102 @@ function TankerFlowPanel({ data }: { data: TankerFlowEntry[] }) {
           <ChangeIndicator value={change} />
         </div>
       </div>
+      <div style={styles.statsRow}>
+        <div>
+          <span style={styles.statLabel}>7d avg</span>
+          <span style={styles.statValue}>{avg7d.toFixed(1)}</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>30d avg</span>
+          <span style={styles.statValue}>{avg30d.toFixed(1)}</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>Baseline</span>
+          <span style={styles.statValue}>{BASELINE}</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>Deviation</span>
+          <span style={{ fontSize: 11, color: devColor, fontFamily: 'monospace', fontWeight: 700 }}>
+            {deviationPct >= 0 ? '+' : ''}{deviationPct.toFixed(0)}%
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AttackFrequencyPanel({ data }: { data: AttackEntry[] }) {
+  const totals = data.map(d => d.missiles + d.drones + d.naval);
+  const today = data[data.length - 1];
+  const yesterday = data[data.length - 2];
+  const todayTotal = today ? today.missiles + today.drones + today.naval : 0;
+  const yesterdayTotal = yesterday ? yesterday.missiles + yesterday.drones + yesterday.naval : 0;
+  const change = todayTotal - yesterdayTotal;
+
+  const last7 = totals.slice(-7);
+  const last30 = totals.slice(-30);
+  const avg7d = last7.length > 0 ? last7.reduce((s, v) => s + v, 0) / last7.length : 0;
+  const avg30d = last30.length > 0 ? last30.reduce((s, v) => s + v, 0) / last30.length : 0;
+  const cumulative = totals.reduce((s, v) => s + v, 0);
+
+  // Trend: compare last 3 days avg vs previous 3 days avg
+  const recent3 = totals.slice(-3);
+  const prev3 = totals.slice(-6, -3);
+  const recentAvg = recent3.length > 0 ? recent3.reduce((s, v) => s + v, 0) / recent3.length : 0;
+  const prevAvg = prev3.length > 0 ? prev3.reduce((s, v) => s + v, 0) / prev3.length : 0;
+  const trendDir = recentAvg > prevAvg * 1.15 ? 'ESCALATING' : recentAvg < prevAvg * 0.85 ? 'DE-ESCALATING' : 'STABLE';
+  const trendColor = trendDir === 'ESCALATING' ? '#ef4444' : trendDir === 'DE-ESCALATING' ? '#22c55e' : '#f59e0b';
+
+  return (
+    <div style={styles.panel}>
+      <PanelHeader title="ATTACK FREQUENCY TRACKER" subtitle="Daily Iran-linked strikes · Missiles / Drones / Naval" />
+      <MiniBarChart data={totals} color="#ef4444" width={180} height={44} />
+      <div style={styles.statsRow}>
+        <div>
+          <span style={styles.statLabel}>TODAY</span>
+          <span style={{ ...styles.statValue, color: '#ef4444' }}>{todayTotal} attacks</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>vs yesterday</span>
+          <ChangeIndicator value={change} />
+        </div>
+        <div>
+          <span style={styles.statLabel}>TREND</span>
+          <span style={{ fontSize: 9, fontWeight: 700, color: trendColor, fontFamily: 'monospace', letterSpacing: '0.04em' }}>
+            {trendDir === 'ESCALATING' ? '↑' : trendDir === 'DE-ESCALATING' ? '↓' : '→'} {trendDir}
+          </span>
+        </div>
+      </div>
+      <div style={styles.statsRow}>
+        <div>
+          <span style={styles.statLabel}>7d avg</span>
+          <span style={styles.statValue}>{avg7d.toFixed(1)}</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>30d avg</span>
+          <span style={styles.statValue}>{avg30d.toFixed(1)}</span>
+        </div>
+        <div>
+          <span style={styles.statLabel}>Total</span>
+          <span style={{ ...styles.statValue, color: '#ef4444' }}>{cumulative}</span>
+        </div>
+      </div>
+      {today && (
+        <div style={styles.statsRow}>
+          <div>
+            <span style={styles.statLabel}>Missiles</span>
+            <span style={{ ...styles.statValue, color: '#f97316' }}>{today.missiles}</span>
+          </div>
+          <div>
+            <span style={styles.statLabel}>Drones</span>
+            <span style={{ ...styles.statValue, color: '#f59e0b' }}>{today.drones}</span>
+          </div>
+          <div>
+            <span style={styles.statLabel}>Naval</span>
+            <span style={{ ...styles.statValue, color: '#60a5fa' }}>{today.naval}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -211,10 +316,11 @@ function ReroutingPanel({ data }: { data: RerouteEntry[] }) {
 
 // ── Main export ────────────────────────────────────────────────────────────────
 
-export function MonitoringPanels({ tankerFlow, insurance, aisDisappearance, rerouting }: Props) {
+export function MonitoringPanels({ tankerFlow, insurance, aisDisappearance, rerouting, attacks }: Props) {
   return (
     <div style={styles.container}>
       <TankerFlowPanel data={tankerFlow} />
+      {attacks.length > 0 && <AttackFrequencyPanel data={attacks} />}
       <InsurancePanel data={insurance} />
       <OilDisruptionPanel tankerFlow={tankerFlow} />
       <AISPanel data={aisDisappearance} />

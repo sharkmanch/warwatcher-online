@@ -75,6 +75,13 @@ export interface RerouteEntry {
   reroutes: number;
 }
 
+export interface AttackEntry {
+  date: string;
+  missiles: number;
+  drones: number;
+  naval: number;
+}
+
 export type RiskLevel = 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
 
 export interface HormuzData {
@@ -82,6 +89,7 @@ export interface HormuzData {
   insurance: InsuranceEntry[];
   aisDisappearance: AISEntry[];
   rerouting: RerouteEntry[];
+  attacks: AttackEntry[];
   shockIndex: number;
   riskLevel: RiskLevel;
 }

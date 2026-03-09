@@ -422,6 +422,7 @@ const styles: Record<string, React.CSSProperties> = {
     position: 'relative',
     overflow: 'hidden',
     minHeight: 0,
+    maxHeight: '55vh',
   },
   loadingOverlay: {
     position: 'absolute',

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from './api';
-import type { Quote, ChartData, NewsItem, SymbolMeta, TimeRange, NewsFilter, TankerFlowEntry, InsuranceEntry, AISEntry, RerouteEntry, RiskLevel } from './types';
+import type { Quote, ChartData, NewsItem, SymbolMeta, TimeRange, NewsFilter, TankerFlowEntry, InsuranceEntry, AISEntry, RerouteEntry, AttackEntry, RiskLevel } from './types';
 import { Sidebar } from './components/Sidebar';
 import { ChartArea } from './components/ChartArea';
 import { NewsPanel } from './components/NewsPanel';
@@ -53,11 +53,30 @@ const PLACEHOLDER_REROUTING: RerouteEntry[] = [
   { date: '2026-03-09', reroutes: 6 },
 ];
 
+// Attack data: escalation pattern — initial strikes Feb 25, sustained ops into March
+// Missiles = ballistic/cruise, Drones = Shahed-type UAVs, Naval = IRGCN fast-boat/mine incidents
+const PLACEHOLDER_ATTACKS: AttackEntry[] = [
+  { date: '2026-02-25', missiles: 6, drones: 12, naval: 0 },  // Opening salvo
+  { date: '2026-02-26', missiles: 4, drones: 18, naval: 1 },  // Drone swarm escalation
+  { date: '2026-02-27', missiles: 8, drones: 15, naval: 2 },  // Retaliatory phase
+  { date: '2026-02-28', missiles: 3, drones: 9, naval: 1 },   // Partial lull
+  { date: '2026-03-01', missiles: 5, drones: 14, naval: 3 },  // Naval escalation at Hormuz
+  { date: '2026-03-02', missiles: 7, drones: 20, naval: 2 },  // Major drone wave
+  { date: '2026-03-03', missiles: 4, drones: 11, naval: 1 },  // Reduced tempo
+  { date: '2026-03-04', missiles: 9, drones: 22, naval: 4 },  // Peak day — multi-axis
+  { date: '2026-03-05', missiles: 6, drones: 16, naval: 2 },  // Sustained ops
+  { date: '2026-03-06', missiles: 3, drones: 8, naval: 1 },   // Diplomatic pause?
+  { date: '2026-03-07', missiles: 5, drones: 13, naval: 2 },  // Resumed strikes
+  { date: '2026-03-08', missiles: 2, drones: 7, naval: 0 },   // Lowest since start
+  { date: '2026-03-09', missiles: 4, drones: 10, naval: 1 },  // Current day
+];
+
 function calculateShockIndex(
   tankerFlow: TankerFlowEntry[],
   insurance: InsuranceEntry[],
   ais: AISEntry[],
   rerouting: RerouteEntry[],
+  attacks: AttackEntry[],
 ): { index: number; level: RiskLevel } {
   let score = 0;
   const todayShips = tankerFlow[tankerFlow.length - 1]?.ships ?? 50;
@@ -77,6 +96,15 @@ function calculateShockIndex(
   const todayReroutes = rerouting[rerouting.length - 1]?.reroutes ?? 0;
   if (todayReroutes > 5) score += 2;
   else if (todayReroutes > 3) score += 1;
+
+  // Attack frequency factor
+  const todayAttack = attacks[attacks.length - 1];
+  if (todayAttack) {
+    const total = todayAttack.missiles + todayAttack.drones + todayAttack.naval;
+    if (total > 25) score += 3;
+    else if (total > 15) score += 2;
+    else if (total > 5) score += 1;
+  }
 
   const index = Math.min(10, score);
   const level: RiskLevel = index >= 8 ? 'CRITICAL' : index >= 5 ? 'HIGH' : index >= 3 ? 'MODERATE' : 'LOW';
@@ -111,8 +139,21 @@ function useLiveClock() {
   return time;
 }
 
+function useIsMobile(breakpoint = 900) {
+  const [mobile, setMobile] = useState(() => window.innerWidth <= breakpoint);
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${breakpoint}px)`);
+    const handler = (e: MediaQueryListEvent) => setMobile(e.matches);
+    mq.addEventListener('change', handler);
+    setMobile(mq.matches);
+    return () => mq.removeEventListener('change', handler);
+  }, [breakpoint]);
+  return mobile;
+}
+
 export default function App() {
   const now = useLiveClock();
+  const isMobile = useIsMobile();
 
   const [quotes, setQuotes] = useState<Map<string, Quote>>(new Map());
   const [selectedSymbol, setSelectedSymbol] = useState<string>(DEFAULT_SYMBOL);
@@ -134,6 +175,7 @@ export default function App() {
   const [insurance, setInsurance] = useState<InsuranceEntry[]>(PLACEHOLDER_INSURANCE);
   const [aisData, setAisData] = useState<AISEntry[]>(PLACEHOLDER_AIS);
   const [rerouteData, setRerouteData] = useState<RerouteEntry[]>(PLACEHOLDER_REROUTING);
+  const [attackData, setAttackData] = useState<AttackEntry[]>(PLACEHOLDER_ATTACKS);
 
   // ── Load quotes (works with both real backend and demo data) ─────────────────
   const loadQuotes = useCallback(async () => {
@@ -262,6 +304,15 @@ export default function App() {
       const last = prev[prev.length - 1]?.reroutes ?? 6;
       return [...prev.slice(0, -1), { date: today, reroutes: jitter(last, 4) }];
     });
+    setAttackData(prev => {
+      const last = prev[prev.length - 1] ?? { missiles: 4, drones: 10, naval: 1 };
+      return [...prev.slice(0, -1), {
+        date: today,
+        missiles: jitter(last.missiles, 4),
+        drones: jitter(last.drones, 6),
+        naval: jitter(last.naval, 2),
+      }];
+    });
   }, []);
 
   // ── Full update (quotes + news + monitoring) via UPDATE button ──────────────
@@ -290,8 +341,129 @@ export default function App() {
 
   const selectedQuote = quotes.get(selectedSymbol);
   const marketState = selectedQuote?.market_state ?? 'UNKNOWN';
-  const { index: shockIndexValue, level: shockLevel } = calculateShockIndex(tankerFlow, insurance, aisData, rerouteData);
+  const { index: shockIndexValue, level: shockLevel } = calculateShockIndex(tankerFlow, insurance, aisData, rerouteData, attackData);
   const isOnline = backendStatus === 'online' || backendStatus === 'demo';
+
+  if (isMobile) {
+    return (
+      <div style={mobileStyles.root}>
+        {/* Header */}
+        <header style={mobileStyles.header}>
+          <div style={mobileStyles.headerTop}>
+            <span style={styles.logo}>⚡ WAR WATCHER</span>
+            <StatusBadge status={backendStatus} />
+            <span style={styles.conflict}>🚨 ACTIVE</span>
+          </div>
+          <div style={mobileStyles.headerBottom}>
+            {isOnline && <MarketStatusPill state={marketState} />}
+            <span style={styles.clock}>
+              {now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              {' '}
+              {now.toLocaleTimeString('en-US', { hour12: false })}
+            </span>
+          </div>
+        </header>
+
+        {/* UPDATE button */}
+        <div style={mobileStyles.updateSection}>
+          <button
+            onClick={handleUpdate}
+            disabled={updating}
+            style={{
+              ...styles.updateBtn,
+              opacity: updating ? 0.5 : 1,
+              cursor: updating ? 'not-allowed' : 'pointer',
+              padding: '14px 0',
+              fontSize: 16,
+            }}
+          >
+            <span style={{ display: 'inline-block', animation: updating ? 'spin 1s linear infinite' : 'none' }}>
+              🔄
+            </span>
+            {updating ? ' Updating...' : ' UPDATE'}
+          </button>
+        </div>
+
+        {/* Hormuz Shock Index */}
+        <ShockIndex index={shockIndexValue} riskLevel={shockLevel} />
+
+        {/* Markets (horizontal scroll) */}
+        <MobileSection title="MARKETS" defaultOpen>
+          <div style={mobileStyles.marketsScroll}>
+            {[...SYMBOLS.stocks, ...SYMBOLS.commodities].map(s => {
+              const q = quotes.get(s.symbol);
+              const pct = q?.change_pct ?? 0;
+              const isUp = pct >= 0;
+              return (
+                <button
+                  key={s.symbol}
+                  onClick={() => setSelectedSymbol(s.symbol)}
+                  style={{
+                    ...mobileStyles.marketCard,
+                    borderColor: selectedSymbol === s.symbol ? '#3b3b5c' : '#1e1e2e',
+                    background: selectedSymbol === s.symbol ? '#1a1a2e' : '#111118',
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0', fontFamily: 'monospace' }}>
+                    {s.symbol.replace('.F', '')}
+                  </span>
+                  <span style={{ fontSize: 11, color: '#475569' }}>{s.name}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#cbd5e1', fontFamily: 'monospace' }}>
+                    {q ? (q.currency === 'EUR' ? '€' : '$') + q.price.toFixed(2) : '—'}
+                  </span>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: isUp ? '#22c55e' : '#ef4444', fontFamily: 'monospace' }}>
+                    {q ? `${isUp ? '+' : ''}${(pct * 100).toFixed(2)}%` : '…'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </MobileSection>
+
+        {/* Chart */}
+        <MobileSection title={`CHART — ${selectedSymbol.replace('.F', '')}`} defaultOpen>
+          <div style={{ height: '45vh', minHeight: 280 }}>
+            <ChartArea
+              chartData={chartData}
+              loading={loadingChart}
+              range={range}
+              onRangeChange={setRange}
+              quote={selectedQuote ?? null}
+              symbols={[...SYMBOLS.stocks, ...SYMBOLS.commodities]}
+              backendOnline={isOnline}
+            />
+          </div>
+        </MobileSection>
+
+        {/* Monitoring Panels */}
+        <MobileSection title="HORMUZ MONITORING" defaultOpen>
+          <div style={mobileStyles.panelContent}>
+            <MonitoringPanels
+              tankerFlow={tankerFlow}
+              insurance={insurance}
+              aisDisappearance={aisData}
+              rerouting={rerouteData}
+              attacks={attackData}
+            />
+          </div>
+        </MobileSection>
+
+        {/* News */}
+        <MobileSection title="NEWS" defaultOpen>
+          <NewsPanel
+            news={filteredNews}
+            filter={newsFilter}
+            onFilterChange={setNewsFilter}
+            onUpdate={handleUpdate}
+            updating={updating}
+            lastUpdated={lastUpdated}
+            backendOnline={isOnline}
+            compact
+          />
+        </MobileSection>
+      </div>
+    );
+  }
 
   return (
     <div style={styles.root}>
@@ -365,6 +537,7 @@ export default function App() {
             insurance={insurance}
             aisDisappearance={aisData}
             rerouting={rerouteData}
+            attacks={attackData}
           />
 
           {/* Divider */}
@@ -428,6 +601,99 @@ function MarketStatusPill({ state }: { state: string }) {
     </span>
   );
 }
+
+function MobileSection({ title, defaultOpen = false, children }: { title: string; defaultOpen?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={mobileStyles.section}>
+      <button onClick={() => setOpen(o => !o)} style={mobileStyles.sectionHeader}>
+        <span style={mobileStyles.sectionTitle}>{title}</span>
+        <span style={{ color: '#475569', fontSize: 14 }}>{open ? '▼' : '▶'}</span>
+      </button>
+      {open && <div style={mobileStyles.sectionBody}>{children}</div>}
+    </div>
+  );
+}
+
+const mobileStyles: Record<string, React.CSSProperties> = {
+  root: {
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: '100vh',
+    background: '#0a0a0f',
+    color: '#e2e8f0',
+  },
+  header: {
+    padding: '8px 12px',
+    background: '#0d0d18',
+    borderBottom: '1px solid #1e1e2e',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+  },
+  headerTop: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  headerBottom: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    justifyContent: 'flex-end',
+  },
+  updateSection: {
+    padding: '10px 12px',
+    background: '#0d0d18',
+    borderBottom: '1px solid #1e1e2e',
+  },
+  marketsScroll: {
+    display: 'flex',
+    gap: 8,
+    overflowX: 'auto',
+    padding: '8px 12px',
+    WebkitOverflowScrolling: 'touch',
+  },
+  marketCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 3,
+    padding: '8px 12px',
+    border: '1px solid #1e1e2e',
+    borderRadius: 6,
+    cursor: 'pointer',
+    textAlign: 'left',
+    minWidth: 100,
+    flexShrink: 0,
+  },
+  section: {
+    borderBottom: '1px solid #1e1e2e',
+  },
+  sectionHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    padding: '10px 14px',
+    background: '#0d0d14',
+    border: 'none',
+    cursor: 'pointer',
+    textAlign: 'left',
+  },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: 700,
+    color: '#64748b',
+    letterSpacing: '0.1em',
+  },
+  sectionBody: {
+    background: '#0a0a0f',
+  },
+  panelContent: {
+    padding: '0 4px',
+  },
+};
 
 const styles: Record<string, React.CSSProperties> = {
   root: {
